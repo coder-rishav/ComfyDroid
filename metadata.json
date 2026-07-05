@@ -1,0 +1,6 @@
+{
+  "name": "ComfyDroid",
+  "description": "A fully dynamic mobile client and graph-protocol renderer for ComfyUI.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
