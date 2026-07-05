@@ -47,6 +47,9 @@ class ComfyViewModel(application: Application) : AndroidViewModel(application) {
 
     val activeProfile: StateFlow<ServerProfile?> = repository.activeProfile
 
+    private val _isServerConnected = MutableStateFlow(false)
+    val isServerConnected: StateFlow<Boolean> = _isServerConnected.asStateFlow()
+
     // --- Saved Workflows ---
     val allWorkflows: StateFlow<List<SavedWorkflow>> = repository.allWorkflows
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -60,6 +63,9 @@ class ComfyViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _isLoadingSchema = MutableStateFlow(false)
     val isLoadingSchema: StateFlow<Boolean> = _isLoadingSchema.asStateFlow()
+
+    private val _schemaLoadError = MutableStateFlow<String?>(null)
+    val schemaLoadError: StateFlow<String?> = _schemaLoadError.asStateFlow()
 
     private val _recentlyUsedNodes = MutableStateFlow<List<String>>(emptyList())
     val recentlyUsedNodes: StateFlow<List<String>> = _recentlyUsedNodes.asStateFlow()
@@ -125,8 +131,10 @@ class ComfyViewModel(application: Application) : AndroidViewModel(application) {
                     repository.connectWebSocket(clientId)
                     probeManager()
                     fetchServerStats()
+                    checkServerHealth(profile)
                 } else {
                     repository.disconnectWebSocket()
+                    _isServerConnected.value = false
                 }
             }
         }
@@ -253,6 +261,8 @@ class ComfyViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.saveProfile(profile.copy(isDefault = true))
             repository.setActiveProfile(profile)
+            val result = repository.testConnectionDetailed(profile)
+            _isServerConnected.value = result is com.example.data.api.ConnectionResult.Success
         }
     }
 
@@ -266,6 +276,21 @@ class ComfyViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteProfile(profile: ServerProfile) {
         viewModelScope.launch {
             repository.deleteProfile(profile)
+        }
+    }
+
+    fun setServerConnected(connected: Boolean) {
+        _isServerConnected.value = connected
+    }
+
+    fun refreshSchema(profileId: Long) {
+        loadSchemaAndCache(profileId)
+    }
+
+    fun checkServerHealth(profile: ServerProfile) {
+        viewModelScope.launch {
+            val result = repository.testConnectionDetailed(profile)
+            _isServerConnected.value = result is com.example.data.api.ConnectionResult.Success
         }
     }
 
@@ -295,30 +320,47 @@ class ComfyViewModel(application: Application) : AndroidViewModel(application) {
     // --- Schema Loader & Category Compiler ---
     private fun loadSchemaAndCache(profileId: Long) {
         _isLoadingSchema.value = true
+        _schemaLoadError.value = null
         viewModelScope.launch {
             // First load from cached info in db for super-fast offline startup
-            repository.getCachedInfo(profileId).firstOrNull()?.let { list ->
-                if (list.isNotEmpty()) {
-                    val cachedJson = JSONObject().apply {
-                        list.forEach { item ->
-                            put(item.nodeClassName, JSONObject(item.schemaJson))
+            try {
+                repository.getCachedInfo(profileId).firstOrNull()?.let { list ->
+                    if (list.isNotEmpty()) {
+                        val cachedJson = JSONObject().apply {
+                            list.forEach { item ->
+                                put(item.nodeClassName, JSONObject(item.schemaJson))
+                            }
+                        }
+                        val cachedDefs = ComfySchemaParser.parseObjectInfo(cachedJson.toString())
+                        if (cachedDefs.isNotEmpty() && _nodeDefinitions.value.isEmpty()) {
+                            _nodeDefinitions.value = cachedDefs
+                            compileCategoryTree(cachedDefs)
                         }
                     }
-                    val cachedDefs = ComfySchemaParser.parseObjectInfo(cachedJson.toString())
-                    if (cachedDefs.isNotEmpty() && _nodeDefinitions.value.isEmpty()) {
-                        _nodeDefinitions.value = cachedDefs
-                        compileCategoryTree(cachedDefs)
-                    }
                 }
+            } catch (e: Exception) {
+                Log.e("ComfyViewModel", "Error loading cached schema: ${e.message}")
             }
 
             // Then fetch live
-            val liveDefs = repository.fetchAndCacheObjectInfo(profileId)
-            if (liveDefs != null) {
-                _nodeDefinitions.value = liveDefs
-                compileCategoryTree(liveDefs)
+            try {
+                val liveDefs = repository.fetchAndCacheObjectInfo(profileId)
+                if (liveDefs != null && liveDefs.isNotEmpty()) {
+                    _nodeDefinitions.value = liveDefs
+                    compileCategoryTree(liveDefs)
+                    _schemaLoadError.value = null
+                } else {
+                    if (_nodeDefinitions.value.isEmpty()) {
+                        _schemaLoadError.value = "Failed to fetch nodes from ComfyUI server. The server returned an empty or invalid response."
+                    }
+                }
+            } catch (e: Exception) {
+                if (_nodeDefinitions.value.isEmpty()) {
+                    _schemaLoadError.value = e.localizedMessage ?: e.message ?: "An unexpected error occurred while fetching node schema."
+                }
+            } finally {
+                _isLoadingSchema.value = false
             }
-            _isLoadingSchema.value = false
         }
     }
 

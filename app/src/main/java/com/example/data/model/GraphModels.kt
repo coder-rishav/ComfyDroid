@@ -33,7 +33,8 @@ data class InputConfig(
     val multiline: Boolean = false,
     val dynamicPrompts: Boolean = false,
     val labelOn: String? = null,
-    val labelOff: String? = null
+    val labelOff: String? = null,
+    val comboOptions: List<String> = emptyList()
 )
 
 data class OutputDefinition(
@@ -191,7 +192,7 @@ object ComfySchemaParser {
         }
 
         // Element 1: Config Dict (optional)
-        var config = InputConfig()
+        var config = InputConfig(comboOptions = comboOptions)
         if (array.length() > 1) {
             val configObj = array.optJSONObject(1)
             if (configObj != null) {
@@ -206,7 +207,7 @@ object ComfySchemaParser {
                 val labelOff = if (configObj.has("label_off")) configObj.optString("label_off") else null
 
                 config = InputConfig(
-                    defaultVal = defaultVal,
+                    defaultVal = defaultVal ?: comboOptions.firstOrNull(),
                     min = min,
                     max = max,
                     step = step,
@@ -214,9 +215,15 @@ object ComfySchemaParser {
                     multiline = multiline,
                     dynamicPrompts = dynamicPrompts,
                     labelOn = labelOn,
-                    labelOff = labelOff
+                    labelOff = labelOff,
+                    comboOptions = comboOptions
                 )
             }
+        } else if (isCombo) {
+            config = InputConfig(
+                defaultVal = comboOptions.firstOrNull(),
+                comboOptions = comboOptions
+            )
         }
 
         return InputDefinition(
@@ -226,5 +233,110 @@ object ComfySchemaParser {
             comboOptions = comboOptions,
             config = config
         )
+    }
+}
+
+typealias JsonElement = Any
+
+sealed class WidgetType {
+    data class IntSlider(val default: Long, val min: Long, val max: Long, val step: Long, val isSeed: Boolean) : WidgetType()
+    data class FloatSlider(val default: Double, val min: Double, val max: Double, val step: Double) : WidgetType()
+    data class ComboDropdown(val options: List<String>, val default: String) : WidgetType()
+    data class TextInput(val default: String, val multiline: Boolean) : WidgetType()
+    data class BooleanToggle(val default: Boolean) : WidgetType()
+    object ConnectionSocket : WidgetType()
+    data class FallbackRaw(val rawJson: String) : WidgetType()
+}
+
+object WidgetParser {
+    fun resolveWidgetType(inputName: String, typeInfo: JsonElement): WidgetType {
+        try {
+            if (typeInfo is String) {
+                return WidgetType.ConnectionSocket
+            }
+            if (typeInfo is org.json.JSONArray) {
+                if (typeInfo.length() == 0) {
+                    return WidgetType.ConnectionSocket
+                }
+                val first = typeInfo.get(0)
+                
+                // Rule 3: Literal array of strings nested or as options
+                if (first is org.json.JSONArray) {
+                    val options = mutableListOf<String>()
+                    for (i in 0 until first.length()) {
+                        options.add(first.get(i).toString())
+                    }
+                    val configObj = if (typeInfo.length() > 1) typeInfo.optJSONObject(1) else null
+                    val defaultVal = configObj?.optString("default") ?: options.firstOrNull() ?: ""
+                    return WidgetType.ComboDropdown(options, defaultVal)
+                }
+                
+                val typeStr = first.toString().uppercase()
+                val configObj = if (typeInfo.length() > 1) typeInfo.optJSONObject(1) else null
+                
+                // Rule 6: Connection socket if not matching rules 1-5 with no config dict
+                if (configObj == null && typeStr != "INT" && typeStr != "FLOAT" && typeStr != "STRING" && typeStr != "BOOLEAN" && typeStr != "COMBO") {
+                    return WidgetType.ConnectionSocket
+                }
+                
+                when (typeStr) {
+                    "INT" -> {
+                        val defaultVal = configObj?.optLong("default") ?: 0L
+                        val min = configObj?.optLong("min") ?: 0L
+                        val max = configObj?.optLong("max") ?: 100L
+                        val step = configObj?.optLong("step") ?: 1L
+                        val isSeed = inputName.contains("seed", ignoreCase = true)
+                        return WidgetType.IntSlider(defaultVal, min, max, step, isSeed)
+                    }
+                    "FLOAT" -> {
+                        val defaultVal = configObj?.optDouble("default") ?: 0.0
+                        val min = configObj?.optDouble("min") ?: 0.0
+                        val max = configObj?.optDouble("max") ?: 1.0
+                        val step = configObj?.optDouble("step") ?: 0.01
+                        return WidgetType.FloatSlider(defaultVal, min, max, step)
+                    }
+                    "STRING" -> {
+                        val defaultVal = configObj?.optString("default") ?: ""
+                        val multiline = configObj?.optBoolean("multiline", false) ?: false
+                        return WidgetType.TextInput(defaultVal, multiline)
+                    }
+                    "BOOLEAN" -> {
+                        val defaultVal = configObj?.optBoolean("default", false) ?: false
+                        return WidgetType.BooleanToggle(defaultVal)
+                    }
+                    "COMBO" -> {
+                        val options = mutableListOf<String>()
+                        val comboArr = configObj?.optJSONArray("values") ?: configObj?.optJSONArray("comboOptions")
+                        if (comboArr != null) {
+                            for (i in 0 until comboArr.length()) {
+                                options.add(comboArr.get(i).toString())
+                            }
+                        } else {
+                            // Fallback using comboOptions inside Config if populated
+                            if (configObj != null && configObj.has("comboOptions")) {
+                                val opts = configObj.optJSONArray("comboOptions")
+                                if (opts != null) {
+                                    for (i in 0 until opts.length()) {
+                                        options.add(opts.get(i).toString())
+                                    }
+                                }
+                            }
+                        }
+                        val defaultVal = configObj?.optString("default") ?: options.firstOrNull() ?: ""
+                        return WidgetType.ComboDropdown(options, defaultVal)
+                    }
+                    else -> {
+                        if (configObj == null) {
+                            return WidgetType.ConnectionSocket
+                        }
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            android.util.Log.e("WidgetParser", "Error parsing widget schema: ${e.message}", e)
+        }
+        
+        android.util.Log.w("WidgetParser", "Input shape didn't match rules 1-6. Raw input: $typeInfo")
+        return WidgetType.FallbackRaw(typeInfo.toString())
     }
 }

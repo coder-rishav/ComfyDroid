@@ -56,9 +56,10 @@ fun ManagerScreen(viewModel: ComfyViewModel) {
                     Text("ComfyUI-Manager Not Detected", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "This screen requires the ComfyUI-Manager custom node extension installed on your active server instance. Register and select a server that has it to unlock registries, URL installs, and reboots.",
+                        text = "ComfyUI-Manager extension not found on this server. Install it from https://github.com/ltdrdata/ComfyUI-Manager to enable node/model management.",
                         color = Color.LightGray,
-                        fontSize = 12.sp
+                        fontSize = 12.sp,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
                     )
                 }
             }

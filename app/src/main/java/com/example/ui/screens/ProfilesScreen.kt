@@ -136,6 +136,7 @@ fun ProfilesScreen(viewModel: ComfyViewModel) {
                                 when (val result = viewModel.repository.testConnectionDetailed(dummyProfile)) {
                                     is com.example.data.api.ConnectionResult.Success -> {
                                         isTestingConnection = false
+                                        viewModel.setServerConnected(true)
                                         Toast.makeText(context, "Connection Successful!", Toast.LENGTH_SHORT).show()
                                     }
                                     is com.example.data.api.ConnectionResult.Failure -> {

@@ -779,108 +779,212 @@ fun NodeCard(
 // Rendering Widget type components dynamically
 @Composable
 fun WidgetControl(widget: WidgetState, onValueChange: (String) -> Unit) {
-    Column(modifier = Modifier.padding(vertical = 4.dp)) {
-        Text(widget.name.uppercase(), color = Color(0xFF757780), fontSize = 9.sp, fontWeight = FontWeight.Bold)
-        Spacer(modifier = Modifier.height(2.dp))
+    val typeInfo = remember(widget) {
+        org.json.JSONArray().apply {
+            if (widget.type.uppercase() == "COMBO" || widget.config.comboOptions.isNotEmpty()) {
+                put(org.json.JSONArray(widget.config.comboOptions))
+            } else {
+                put(widget.type)
+            }
+            val configObj = org.json.JSONObject().apply {
+                widget.config.defaultVal?.let { put("default", it) }
+                widget.config.min?.let { put("min", it) }
+                widget.config.max?.let { put("max", it) }
+                widget.config.step?.let { put("step", it) }
+                if (widget.config.multiline) {
+                    put("multiline", true)
+                }
+            }
+            put(configObj)
+        }
+    }
 
-        when (widget.type.uppercase()) {
-            "INT" -> {
-                // Stepper + seed dice randomization support
-                val isSeed = widget.name.contains("seed", ignoreCase = true)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = widget.value,
-                        onValueChange = onValueChange,
-                        modifier = Modifier.weight(1f).height(40.dp),
-                        textStyle = TextStyle(fontSize = 11.sp, color = Color(0xFF1A1C1E)),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = Color(0xFF1A1C1E),
-                            unfocusedTextColor = Color(0xFF44474E),
-                            focusedBorderColor = Color(0xFF6750A4),
-                            unfocusedBorderColor = Color(0xFFDEE2F1),
-                            focusedContainerColor = Color(0xFFF1F3F8),
-                            unfocusedContainerColor = Color(0xFFF1F3F8)
-                        ),
-                        shape = RoundedCornerShape(8.dp),
-                        singleLine = true
+    val resolved = remember(widget, typeInfo) {
+        WidgetParser.resolveWidgetType(widget.name, typeInfo)
+    }
+
+    Column(modifier = Modifier.padding(vertical = 4.dp)) {
+        when (resolved) {
+            is WidgetType.IntSlider -> {
+                val min = resolved.min
+                val max = resolved.max
+                val step = resolved.step
+                val currentVal = widget.value.toLongOrNull() ?: resolved.default
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "${widget.name}: $currentVal",
+                        color = Color(0xFF1A1C1E),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
                     )
-                    if (isSeed) {
+                    if (resolved.isSeed) {
                         IconButton(
-                            onClick = { onValueChange((0..Long.MAX_VALUE).random().toString()) },
-                            modifier = Modifier.size(32.dp)
+                            onClick = {
+                                val randVal = if (max > min) {
+                                    (min..max).random()
+                                } else {
+                                    (0L..999999999999999L).random()
+                                }
+                                onValueChange(randVal.toString())
+                            },
+                            modifier = Modifier.size(24.dp)
                         ) {
-                            Icon(Icons.Default.Casino, "Random", tint = Color(0xFF6750A4), modifier = Modifier.size(18.dp))
+                            Icon(
+                                imageVector = Icons.Default.Casino,
+                                contentDescription = "Random seed",
+                                tint = Color(0xFF6750A4),
+                                modifier = Modifier.size(16.dp)
+                            )
                         }
                     }
                 }
-            }
-            "FLOAT" -> {
-                // Slider + text combo
-                val floatVal = widget.value.toFloatOrNull() ?: 0f
-                val min = widget.config.min?.toFloat() ?: 0f
-                val max = widget.config.max?.toFloat() ?: 1f
                 Slider(
-                    value = floatVal.coerceIn(min, max),
-                    onValueChange = { onValueChange(it.toString()) },
-                    valueRange = min..max,
+                    value = currentVal.toFloat().coerceIn(min.toFloat(), max.toFloat()),
+                    onValueChange = { newVal ->
+                        val current = newVal.toDouble()
+                        val stepped = if (step > 0) {
+                            val stepsCount = Math.round((current - min) / step.toDouble())
+                            min + stepsCount * step
+                        } else {
+                            current.toLong()
+                        }
+                        val finalVal = stepped.coerceIn(min, max)
+                        onValueChange(finalVal.toString())
+                    },
+                    valueRange = min.toFloat()..max.toFloat(),
                     colors = SliderDefaults.colors(
                         thumbColor = Color(0xFF6750A4),
                         activeTrackColor = Color(0xFF6750A4),
                         inactiveTrackColor = Color(0xFFDEE2F1)
                     ),
-                    modifier = Modifier.height(20.dp)
+                    modifier = Modifier.height(24.dp)
                 )
             }
-            "BOOLEAN" -> {
-                val boolVal = widget.value.lowercase() == "true"
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Switch(
-                        checked = boolVal,
-                        onCheckedChange = { onValueChange(it.toString()) },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = Color(0xFF6750A4),
-                            uncheckedThumbColor = Color(0xFF757780),
-                            uncheckedTrackColor = Color(0xFFE2E4EB)
-                        ),
-                        modifier = Modifier.scale(0.8f)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
+            is WidgetType.FloatSlider -> {
+                val min = resolved.min
+                val max = resolved.max
+                val step = resolved.step
+                val currentVal = widget.value.toDoubleOrNull() ?: resolved.default
+                val displayVal = if (currentVal % 1.0 == 0.0) {
+                    currentVal.toInt().toString()
+                } else {
+                    String.format(java.util.Locale.US, "%.3f", currentVal).trimEnd('0').trimEnd('.')
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
-                        text = if (boolVal) (widget.config.labelOn ?: "ON") else (widget.config.labelOff ?: "OFF"),
-                        color = Color(0xFF44474E),
-                        fontSize = 11.sp
+                        text = "${widget.name}: $displayVal",
+                        color = Color(0xFF1A1C1E),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
                     )
                 }
-            }
-            "COMBO" -> {
-                // Dropdown text fallback (simple entry box)
-                OutlinedTextField(
-                    value = widget.value,
-                    onValueChange = onValueChange,
-                    modifier = Modifier.fillMaxWidth().height(40.dp),
-                    textStyle = TextStyle(fontSize = 11.sp, color = Color(0xFF1A1C1E)),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = Color(0xFF1A1C1E),
-                        unfocusedTextColor = Color(0xFF44474E),
-                        focusedBorderColor = Color(0xFF6750A4),
-                        unfocusedBorderColor = Color(0xFFDEE2F1),
-                        focusedContainerColor = Color(0xFFF1F3F8),
-                        unfocusedContainerColor = Color(0xFFF1F3F8)
+                Slider(
+                    value = currentVal.toFloat().coerceIn(min.toFloat(), max.toFloat()),
+                    onValueChange = { newVal ->
+                        val current = newVal.toDouble()
+                        val stepped = if (step > 0.0) {
+                            val stepsCount = Math.round((current - min) / step)
+                            min + stepsCount * step
+                        } else {
+                            current
+                        }
+                        val finalVal = stepped.coerceIn(min, max)
+                        onValueChange(String.format(java.util.Locale.US, "%.5f", finalVal).trimEnd('0').trimEnd('.'))
+                    },
+                    valueRange = min.toFloat()..max.toFloat(),
+                    colors = SliderDefaults.colors(
+                        thumbColor = Color(0xFF6750A4),
+                        activeTrackColor = Color(0xFF6750A4),
+                        inactiveTrackColor = Color(0xFFDEE2F1)
                     ),
-                    shape = RoundedCornerShape(8.dp),
-                    singleLine = true
+                    modifier = Modifier.height(24.dp)
                 )
             }
-            else -> {
-                // TEXT string multiline support
-                val isMultiline = widget.config.multiline
+            is WidgetType.ComboDropdown -> {
+                var expanded by remember { mutableStateOf(false) }
+                val options = resolved.options
+                val selected = widget.value.ifEmpty { options.firstOrNull() ?: resolved.default }
+
+                Text(
+                    text = widget.name.uppercase(),
+                    color = Color(0xFF757780),
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Box(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                    OutlinedButton(
+                        onClick = { expanded = true },
+                        modifier = Modifier.fillMaxWidth().height(36.dp),
+                        shape = RoundedCornerShape(8.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = Color(0xFFF1F3F8),
+                            contentColor = Color(0xFF1A1C1E)
+                        ),
+                        border = BorderStroke(1.dp, Color(0xFFDEE2F1)),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = selected,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            Icon(
+                                imageVector = Icons.Default.ArrowDropDown,
+                                contentDescription = "Dropdown indicator",
+                                tint = Color(0xFF6750A4),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    DropdownMenu(
+                        expanded = expanded,
+                        onDismissRequest = { expanded = false },
+                        modifier = Modifier.width(224.dp).background(Color.White)
+                    ) {
+                        options.forEach { option ->
+                            DropdownMenuItem(
+                                text = { Text(option, fontSize = 11.sp, color = Color(0xFF1A1C1E)) },
+                                onClick = {
+                                    onValueChange(option)
+                                    expanded = false
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+            is WidgetType.TextInput -> {
+                Text(
+                    text = widget.name.uppercase(),
+                    color = Color(0xFF757780),
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(modifier = Modifier.height(2.dp))
                 OutlinedTextField(
                     value = widget.value,
                     onValueChange = onValueChange,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(if (isMultiline) 72.dp else 40.dp),
+                        .height(if (resolved.multiline) 72.dp else 40.dp),
                     textStyle = TextStyle(fontSize = 11.sp, color = Color(0xFF1A1C1E)),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedTextColor = Color(0xFF1A1C1E),
@@ -891,9 +995,69 @@ fun WidgetControl(widget: WidgetState, onValueChange: (String) -> Unit) {
                         unfocusedContainerColor = Color(0xFFF1F3F8)
                     ),
                     shape = RoundedCornerShape(8.dp),
-                    maxLines = if (isMultiline) 4 else 1,
-                    singleLine = !isMultiline
+                    maxLines = if (resolved.multiline) 4 else 1,
+                    singleLine = !resolved.multiline
                 )
+            }
+            is WidgetType.BooleanToggle -> {
+                val boolVal = widget.value.lowercase() == "true" || widget.value == "1"
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = widget.name,
+                        color = Color(0xFF1A1C1E),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Switch(
+                            checked = boolVal,
+                            onCheckedChange = { onValueChange(it.toString()) },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = Color(0xFF6750A4),
+                                uncheckedThumbColor = Color(0xFF757780),
+                                uncheckedTrackColor = Color(0xFFE2E4EB)
+                            ),
+                            modifier = Modifier.scale(0.8f)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = if (boolVal) (widget.config.labelOn ?: "ON") else (widget.config.labelOff ?: "OFF"),
+                            color = Color(0xFF44474E),
+                            fontSize = 10.sp
+                        )
+                    }
+                }
+            }
+            is WidgetType.ConnectionSocket -> {
+                // Sockets are rendered separately by Node content mapping
+            }
+            is WidgetType.FallbackRaw -> {
+                android.util.Log.w("WidgetParser", "FallbackRaw encountered for widget ${widget.name}. Raw JSON: ${resolved.rawJson}")
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, Color.Red, RoundedCornerShape(4.dp))
+                        .padding(6.dp)
+                ) {
+                    Text(
+                        text = "UNHANDLED SCHEMA: ${widget.name}",
+                        color = Color.Red,
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = resolved.rawJson,
+                        color = Color.DarkGray,
+                        fontSize = 8.sp,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }
@@ -909,6 +1073,8 @@ fun NodePickerBottomSheet(
 ) {
     val searchResults by viewModel.nodeDefinitions.collectAsState()
     val categoryRoot by viewModel.categoryTreeRoot.collectAsState()
+    val isLoadingSchema by viewModel.isLoadingSchema.collectAsState()
+    val schemaLoadError by viewModel.schemaLoadError.collectAsState()
     var searchTxt by remember { mutableStateOf("") }
 
     ModalBottomSheet(
@@ -943,25 +1109,83 @@ fun NodePickerBottomSheet(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            if (searchTxt.isEmpty()) {
-                // Collapsible category tree recursive renderer
-                LazyColumn(modifier = Modifier.weight(1f)) {
-                    item {
-                        Text("CATEGORIES", color = Color(0xFF757780), fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(vertical = 8.dp))
+            if (isLoadingSchema) {
+                Box(
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        CircularProgressIndicator(color = Color(0xFF6750A4))
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text("Loading server node definitions...", color = Color(0xFF44474E), fontSize = 14.sp)
                     }
-                    items(categoryRoot.childCategories.values.toList()) { category ->
-                        CategoryTreeRow(category = category, onNodeSelected = onNodeSelected)
+                }
+            } else if (searchResults.isEmpty()) {
+                Box(
+                    modifier = Modifier.fillMaxWidth().weight(1f).padding(16.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Dns,
+                            contentDescription = "No Nodes",
+                            tint = Color(0xFFBA1A1A),
+                            modifier = Modifier.size(48.dp)
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Text(
+                            text = "No Nodes Detected",
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF1A1C1E)
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = schemaLoadError ?: "Failed to load nodes. Ensure your active server connection is online, reachable, and has finished loading its custom nodes.",
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            color = Color(0xFF44474E),
+                            fontSize = 13.sp
+                        )
+                        Spacer(modifier = Modifier.height(24.dp))
+                        Button(
+                            onClick = {
+                                viewModel.activeProfile.value?.id?.let { profileId ->
+                                    viewModel.refreshSchema(profileId)
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6750A4))
+                        ) {
+                            Icon(Icons.Default.Refresh, contentDescription = "Retry")
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Retry Connection & Fetch")
+                        }
                     }
                 }
             } else {
-                // Filtered nodes flat list
-                val filtered = searchResults.filter {
-                    it.displayName.contains(searchTxt, ignoreCase = true) ||
-                    it.className.contains(searchTxt, ignoreCase = true)
-                }
-                LazyColumn(modifier = Modifier.weight(1f)) {
-                    items(filtered) { def ->
-                        NodeTemplateListItem(def = def, onClick = { onNodeSelected(def) })
+                if (searchTxt.isEmpty()) {
+                    // Collapsible category tree recursive renderer
+                    LazyColumn(modifier = Modifier.weight(1f)) {
+                        item {
+                            Text("CATEGORIES", color = Color(0xFF757780), fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(vertical = 8.dp))
+                        }
+                        items(categoryRoot.childCategories.values.toList()) { category ->
+                            CategoryTreeRow(category = category, onNodeSelected = onNodeSelected)
+                        }
+                    }
+                } else {
+                    // Filtered nodes flat list
+                    val filtered = searchResults.filter {
+                        it.displayName.contains(searchTxt, ignoreCase = true) ||
+                        it.className.contains(searchTxt, ignoreCase = true)
+                    }
+                    LazyColumn(modifier = Modifier.weight(1f)) {
+                        items(filtered) { def ->
+                            NodeTemplateListItem(def = def, onClick = { onNodeSelected(def) })
+                        }
                     }
                 }
             }

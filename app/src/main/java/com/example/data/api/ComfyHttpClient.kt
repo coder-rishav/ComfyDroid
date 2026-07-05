@@ -112,10 +112,17 @@ class ComfyHttpClient {
     suspend fun fetchObjectInfo(): String? = withContext(Dispatchers.IO) {
         try {
             val request = buildRequest("/object_info", "GET")
+            Log.d("ComfyUIDebug", "GET Request: ${request.url}")
             client.newCall(request).execute().use { response ->
-                if (response.isSuccessful) response.body?.string() else null
+                val code = response.code
+                val bodyStr = if (response.isSuccessful) response.body?.string() else null
+                val bodyLen = bodyStr?.length ?: 0
+                val preview = if (bodyLen > 0) bodyStr!!.take(500) else "null"
+                Log.d("ComfyUIDebug", "GET Response /object_info: Code $code, Body Length $bodyLen, Preview: $preview")
+                bodyStr
             }
         } catch (e: Exception) {
+            Log.e("ComfyUIDebug", "GET Response /object_info exception: ${e.message}", e)
             Log.e("ComfyHttpClient", "Error fetching object_info: ${e.message}")
             null
         }
@@ -148,10 +155,17 @@ class ComfyHttpClient {
     suspend fun fetchSystemStats(): String? = withContext(Dispatchers.IO) {
         try {
             val request = buildRequest("/system_stats", "GET")
+            Log.d("ComfyUIDebug", "GET Request: ${request.url}")
             client.newCall(request).execute().use { response ->
-                if (response.isSuccessful) response.body?.string() else null
+                val code = response.code
+                val bodyStr = if (response.isSuccessful) response.body?.string() else null
+                val bodyLen = bodyStr?.length ?: 0
+                val preview = if (bodyLen > 0) bodyStr!!.take(500) else "null"
+                Log.d("ComfyUIDebug", "GET Response /system_stats: Code $code, Body Length $bodyLen, Preview: $preview")
+                bodyStr
             }
         } catch (e: Exception) {
+            Log.e("ComfyUIDebug", "GET Response /system_stats exception: ${e.message}", e)
             Log.e("ComfyHttpClient", "Error fetching system_stats: ${e.message}")
             null
         }
@@ -232,15 +246,26 @@ class ComfyHttpClient {
     // --- ComfyUI Manager Support ---
 
     suspend fun checkManagerCapability(): Boolean = withContext(Dispatchers.IO) {
-        try {
-            // Probe custom node listings
-            val request = buildRequest("/customnode/getmappings", "GET")
-            client.newCall(request).execute().use { response ->
-                response.isSuccessful
+        val endpoints = listOf("/customnode/getmappings", "/manager/queue/list")
+        for (endpoint in endpoints) {
+            try {
+                val request = buildRequest(endpoint, "GET")
+                Log.d("ComfyUIDebug", "Probing ComfyUI-Manager Request: ${request.url}")
+                client.newCall(request).execute().use { response ->
+                    val code = response.code
+                    val bodyStr = if (response.isSuccessful) response.body?.string() else null
+                    val bodyLen = bodyStr?.length ?: 0
+                    val preview = if (bodyLen > 0) bodyStr!!.take(500) else "null"
+                    Log.d("ComfyUIDebug", "Probing ComfyUI-Manager Response $endpoint: Code $code, Body Length $bodyLen, Preview: $preview")
+                    if (response.isSuccessful) {
+                        return@withContext true
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e("ComfyUIDebug", "Probing ComfyUI-Manager Exception for $endpoint: ${e.message}", e)
             }
-        } catch (e: Exception) {
-            false
         }
+        false
     }
 
     suspend fun managerGetCustomNodes(): String? = withContext(Dispatchers.IO) {

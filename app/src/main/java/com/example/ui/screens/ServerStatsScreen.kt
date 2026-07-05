@@ -25,6 +25,7 @@ import org.json.JSONObject
 fun ServerStatsScreen(viewModel: ComfyViewModel) {
     val context = LocalContext.current
     val activeProfile by viewModel.activeProfile.collectAsState()
+    val isServerConnected by viewModel.isServerConnected.collectAsState()
     val rawStats by viewModel.serverStats.collectAsState()
 
     var isRefreshing by remember { mutableStateOf(false) }
@@ -99,12 +100,12 @@ fun ServerStatsScreen(viewModel: ComfyViewModel) {
                 Box(
                     modifier = Modifier
                         .size(12.dp)
-                        .background(if (activeProfile != null) Color(0xFF2ECC71) else Color(0xFFBA1A1A), shape = CircleShape)
+                        .background(if (isServerConnected && activeProfile != null) Color(0xFF2ECC71) else Color(0xFFBA1A1A), shape = CircleShape)
                 )
                 Spacer(modifier = Modifier.width(12.dp))
                 Column {
                     Text(
-                        text = if (activeProfile != null) "Connected: ${activeProfile!!.name}" else "Disconnected",
+                        text = if (isServerConnected && activeProfile != null) "Connected: ${activeProfile!!.name}" else "Disconnected",
                         color = Color(0xFF1A1C1E),
                         fontWeight = FontWeight.Bold,
                         fontSize = 15.sp
