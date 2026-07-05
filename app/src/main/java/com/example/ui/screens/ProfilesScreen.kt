@@ -37,6 +37,9 @@ fun ProfilesScreen(viewModel: ComfyViewModel) {
     var customHeaders by remember { mutableStateOf("{}") }
 
     var isTestingConnection by remember { mutableStateOf(false) }
+    var showFailureDialog by remember { mutableStateOf(false) }
+    var errorType by remember { mutableStateOf("") }
+    var errorMessage by remember { mutableStateOf("") }
 
     Column(
         modifier = Modifier
@@ -130,12 +133,17 @@ fun ProfilesScreen(viewModel: ComfyViewModel) {
                             isTestingConnection = true
                             scope.launch {
                                 val dummyProfile = ServerProfile(name = name, baseUrl = url, apiKey = apiKey, authHeadersJson = customHeaders)
-                                val success = viewModel.repository.testConnection(dummyProfile)
-                                isTestingConnection = false
-                                if (success) {
-                                    Toast.makeText(context, "Connection Successful!", Toast.LENGTH_SHORT).show()
-                                } else {
-                                    Toast.makeText(context, "Connection Failed!", Toast.LENGTH_SHORT).show()
+                                when (val result = viewModel.repository.testConnectionDetailed(dummyProfile)) {
+                                    is com.example.data.api.ConnectionResult.Success -> {
+                                        isTestingConnection = false
+                                        Toast.makeText(context, "Connection Successful!", Toast.LENGTH_SHORT).show()
+                                    }
+                                    is com.example.data.api.ConnectionResult.Failure -> {
+                                        isTestingConnection = false
+                                        errorType = result.type
+                                        errorMessage = result.message
+                                        showFailureDialog = true
+                                    }
                                 }
                             }
                         },
@@ -214,5 +222,69 @@ fun ProfilesScreen(viewModel: ComfyViewModel) {
                 }
             }
         }
+    }
+
+    if (showFailureDialog) {
+        val actionableExplanation = when (errorType) {
+            "UnknownHostException" -> "The host IP address or domain could not be resolved. Please verify the URL is correct, contains no extra symbols, and is formatted correctly (e.g. 192.168.29.64:8188)."
+            "ConnectException" -> "Could not establish a connection. Ensure ComfyUI is running, port (typically 8188) is active, and your Android device is connected to the same Wi-Fi / local LAN network."
+            "SocketTimeoutException" -> "The connection attempt timed out (10s). Make sure the server is not overloaded and is responding, and check your network strength."
+            "SSLHandshakeException" -> "SSL/TLS handshake failed. You might have used 'https://' but the server doesn't support HTTPS or has an invalid certificate. Try changing 'https://' to 'http://'."
+            "CleartextNotPermittedException" -> "Cleartext (HTTP) connection is not permitted by Android. Check if security configurations allow unencrypted HTTP traffic."
+            else -> {
+                if (errorType.startsWith("HTTP_")) {
+                    "The server returned an HTTP error response. Double-check your API Key and reverse proxy configuration headers."
+                } else if (errorMessage.contains("cleartext", ignoreCase = true)) {
+                    "Cleartext (HTTP) connection is not permitted by Android security policies."
+                } else {
+                    "An unexpected network or system error occurred. Please verify your server status."
+                }
+            }
+        }
+
+        AlertDialog(
+            onDismissRequest = { showFailureDialog = false },
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Default.Warning,
+                        contentDescription = "Error icon",
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(24.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Connection Failed", fontWeight = FontWeight.Bold, color = Color(0xFF1A1C1E))
+                }
+            },
+            text = {
+                Column {
+                    Text(
+                        text = actionableExplanation,
+                        color = Color(0xFF44474E),
+                        fontSize = 14.sp
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = "Technical Details ($errorType):",
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF1A1C1E),
+                        fontSize = 12.sp
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = errorMessage,
+                        color = Color(0xFFBA1A1A),
+                        fontSize = 11.sp,
+                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showFailureDialog = false }) {
+                    Text("Dismiss", color = Color(0xFF6750A4), fontWeight = FontWeight.Bold)
+                }
+            },
+            containerColor = Color(0xFFFEF7FF)
+        )
     }
 }

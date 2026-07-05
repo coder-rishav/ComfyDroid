@@ -38,17 +38,20 @@ class ComfyWebSocketClient {
         disconnect()
 
         var base = profile.baseUrl.trim()
-        if (base.endsWith("/")) {
+        if (!base.startsWith("http://", ignoreCase = true) && !base.startsWith("https://", ignoreCase = true)) {
+            base = "http://$base"
+        }
+        while (base.endsWith("/")) {
             base = base.substring(0, base.length - 1)
         }
 
         // Map HTTP(S) to WS(S)
         val wsUrl = when {
-            base.startsWith("https://") -> {
-                base.replace("https://", "wss://") + "/ws?clientId=$clientId"
+            base.startsWith("https://", ignoreCase = true) -> {
+                base.replaceFirst("https://", "wss://", ignoreCase = true) + "/ws?clientId=$clientId"
             }
-            base.startsWith("http://") -> {
-                base.replace("http://", "ws://") + "/ws?clientId=$clientId"
+            base.startsWith("http://", ignoreCase = true) -> {
+                base.replaceFirst("http://", "ws://", ignoreCase = true) + "/ws?clientId=$clientId"
             }
             else -> {
                 "ws://$base/ws?clientId=$clientId"

@@ -11,9 +11,14 @@ import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
+sealed class ConnectionResult {
+    object Success : ConnectionResult()
+    data class Failure(val type: String, val message: String, val error: Throwable) : ConnectionResult()
+}
+
 class ComfyHttpClient {
     private var client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
+        .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
         .build()
@@ -22,9 +27,9 @@ class ComfyHttpClient {
 
     fun setProfile(profile: ServerProfile) {
         this.activeProfile = profile
-        // Create custom client if necessary, or just rebuild
+        // Create custom client with 10s connect timeout (great for LAN)
         client = OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
+            .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
             .build()
@@ -33,7 +38,13 @@ class ComfyHttpClient {
     private fun buildRequest(urlPath: String, method: String, body: RequestBody? = null): Request {
         val profile = activeProfile ?: throw IllegalStateException("No active server profile configured")
         var cleanBaseUrl = profile.baseUrl.trim()
-        if (cleanBaseUrl.endsWith("/")) {
+        
+        // Ensure scheme is prepended if missing
+        if (!cleanBaseUrl.startsWith("http://", ignoreCase = true) && !cleanBaseUrl.startsWith("https://", ignoreCase = true)) {
+            cleanBaseUrl = "http://$cleanBaseUrl"
+        }
+        
+        while (cleanBaseUrl.endsWith("/")) {
             cleanBaseUrl = cleanBaseUrl.substring(0, cleanBaseUrl.length - 1)
         }
 
@@ -69,20 +80,33 @@ class ComfyHttpClient {
         }
     }
 
-    suspend fun testConnection(profile: ServerProfile): Boolean = withContext(Dispatchers.IO) {
+    suspend fun testConnectionDetailed(profile: ServerProfile): ConnectionResult = withContext(Dispatchers.IO) {
         val originalProfile = activeProfile
         try {
             setProfile(profile)
             val request = buildRequest("/system_stats", "GET")
             client.newCall(request).execute().use { response ->
-                response.isSuccessful
+                if (response.isSuccessful) {
+                    ConnectionResult.Success
+                } else {
+                    val msg = "HTTP ${response.code}: ${response.message}"
+                    val exception = IOException(msg)
+                    Log.e("ComfyUIConnectionTest", "Connection test failed: $msg", exception)
+                    ConnectionResult.Failure("HTTP_${response.code}", msg, exception)
+                }
             }
         } catch (e: Exception) {
-            Log.e("ComfyHttpClient", "Connection test failed: ${e.message}")
-            false
+            Log.e("ComfyUIConnectionTest", "Connection test failed with exception", e)
+            val type = e.javaClass.simpleName
+            val message = e.localizedMessage ?: e.message ?: "Unknown connection error"
+            ConnectionResult.Failure(type, message, e)
         } finally {
             originalProfile?.let { setProfile(it) }
         }
+    }
+
+    suspend fun testConnection(profile: ServerProfile): Boolean {
+        return testConnectionDetailed(profile) is ConnectionResult.Success
     }
 
     suspend fun fetchObjectInfo(): String? = withContext(Dispatchers.IO) {
@@ -285,7 +309,10 @@ class ComfyHttpClient {
     fun buildViewUrl(filename: String, subfolder: String, type: String): String {
         val profile = activeProfile ?: return ""
         var cleanBaseUrl = profile.baseUrl.trim()
-        if (cleanBaseUrl.endsWith("/")) {
+        if (!cleanBaseUrl.startsWith("http://", ignoreCase = true) && !cleanBaseUrl.startsWith("https://", ignoreCase = true)) {
+            cleanBaseUrl = "http://$cleanBaseUrl"
+        }
+        while (cleanBaseUrl.endsWith("/")) {
             cleanBaseUrl = cleanBaseUrl.substring(0, cleanBaseUrl.length - 1)
         }
         val viewUrl = "$cleanBaseUrl/view?filename=$filename&subfolder=$subfolder&type=$type"

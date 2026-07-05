@@ -52,6 +52,10 @@ class ComfyRepository(
         return httpClient.testConnection(profile)
     }
 
+    suspend fun testConnectionDetailed(profile: ServerProfile): com.example.data.api.ConnectionResult {
+        return httpClient.testConnectionDetailed(profile)
+    }
+
     // --- Profile DB Actions ---
     suspend fun saveProfile(profile: ServerProfile): Long {
         val id = serverProfileDao.insertProfile(profile)
